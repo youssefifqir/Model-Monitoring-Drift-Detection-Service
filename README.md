@@ -17,35 +17,17 @@ alert → retrain → evaluate before promoting** — not just training a model.
 
 ## Architecture
 
-```
-                ┌────────────────┐        ┌──────────────────┐
-  client ──────▶│  FastAPI        │───────▶│  SQLite            │
-  POST /predict │  /predict       │  log   │  predictions        │
-                │  /health        │        │  drift_reports       │
-                │  /reload_model  │        │  retrain_events        │
-                └────────────────┘        └─────────┬────────────┘
-                        ▲                            │
-                        │ POST /reload_model          │ read last N rows
-                        │                            ▼
-                ┌────────────────┐        ┌──────────────────┐
-                │  retrain.py     │◀───────│  check_drift.py    │
-                │  challenger vs. │ flags  │  Evidently         │
-                │  production,    │ retrain│  DataDriftPreset    │
-                │  promote if     │_needed │  vs reference_data   │
-                │  better         │        │  .csv                │
-                └────────────────┘        └─────────┬────────────┘
-                                                      │ drift_share >= 0.3
-                                                      ▼
-                                            ┌──────────────────┐
-                                            │  Slack webhook /    │
-                                            │  console alert       │
-                                            └──────────────────┘
+```mermaid
+flowchart TD
+    client["client<br/>POST /predict"] -->|POST /predict| api["FastAPI<br/>/predict · /health · /reload_model"]
+    api -->|log| db[("SQLite<br/>predictions · drift_reports · retrain_events")]
 
-                        ┌──────────────────────┐
-                        │  Streamlit dashboard    │
-                        │  (app/dashboard.py)      │
-                        │  reads SQLite directly    │
-                        └──────────────────────┘
+    db -->|read last N rows| check["check_drift.py<br/>Evidently DataDriftPreset<br/>vs reference_data.csv"]
+    check -->|drift_share >= 0.3| alert["Slack webhook /<br/>console alert"]
+    check -->|flags retrain_needed| retrain["retrain.py<br/>challenger vs. production,<br/>promote if better"]
+    retrain -->|POST /reload_model| api
+
+    db -.->|reads directly| dashboard["Streamlit dashboard<br/>app/dashboard.py"]
 ```
 
 ## Setup
@@ -145,21 +127,26 @@ rubber stamp.
 
 ### Dashboard
 
-![Streamlit dashboard showing 700 predictions logged, 2 drift checks, 1 retrain event, a 0.35 latest drift share with AGE/PAY_0/PAY_2/PAY_3/PAY_4 as top drifted features, and a retrain history table showing v1 to v2 promoted at AUC 0.7731 to 0.7977](reports/figures/dashboard.png)
+![Streamlit dashboard top half: 700 predictions logged, 2 drift checks run, 1 retrain event, and a prediction-volume-over-time line chart](reports/figures/dash1.png)
 
-This is the Streamlit dashboard (`app/dashboard.py`) after running the demo
-script end-to-end. The three top-line numbers (700 predictions, 2 drift
-checks, 1 retrain event) are the full audit trail of that run. The bar chart
-shows the top drifted features from the *second* drift check — the one run
-against the artificially shifted traffic — which correctly surfaces `AGE`
-and three of the four shifted `PAY_*` repayment-status columns. The retrain
-history table at the bottom is the actual promotion decision: challenger
-`v2` beat production `v1` on AUC (0.7731 → 0.7977) and got auto-promoted
-(`promoted=1`) — a real, evaluated decision, not an assumption that retraining
-helps. Note "Retrain needed?" reads **No** in this screenshot because
-`retrain.py` clears the flag once it has acted on it, not because drift
-wasn't detected — the drift share above it (0.35) and the retrain row below
-it are the evidence that it was.
+The top half (`app/dashboard.py`) is the run's audit trail: 700 predictions
+logged, 2 drift checks run, 1 retrain event. The volume chart's two dips are
+the gaps between `simulate_drift.py` batches (normal traffic → drift check →
+shifted traffic → drift check) rather than continuous load — expected for an
+on-demand demo run, not a bug.
+
+![Streamlit dashboard bottom half: latest drift share 0.35, retrain needed No, a bar chart of top drifted features AGE/PAY_0/PAY_2/PAY_3/PAY_4, and a retrain history table showing v1 to v2 promoted at AUC 0.7731 to 0.7977](reports/figures/dash2.png)
+
+The bottom half shows the actual decisions. The bar chart is the top drifted
+features from the *second* drift check — the one run against artificially
+shifted traffic — correctly surfacing `AGE` and three of the four shifted
+`PAY_*` repayment-status columns. The retrain history table is the real
+promotion decision: challenger `v2` beat production `v1` on AUC
+(0.7731 → 0.7977) and got auto-promoted (`promoted=1`) — an evaluated
+decision, not an assumption that retraining helps. Note "Retrain needed?"
+reads **No** here because `retrain.py` clears the flag once it has acted on
+it, not because drift wasn't detected — the drift share above it (0.35) and
+the retrain row below it are the evidence that it was.
 
 ## Key challenges
 
