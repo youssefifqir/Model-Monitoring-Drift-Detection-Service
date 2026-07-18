@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+data/credit_card_default.csv
+data/monitoring.db
+models/*.pkl
+reports/*.html

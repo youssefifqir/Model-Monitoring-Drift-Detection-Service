@@ -1,0 +1,22 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    command: sh -c "test -f models/manifest.json || python train.py; uvicorn main:app --host 0.0.0.0 --port 8000"
+
+  dashboard:
+    build: .
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    depends_on:
+      - api
+    command: streamlit run app/dashboard.py --server.port 8501 --server.address 0.0.0.0
